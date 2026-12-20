@@ -6,8 +6,11 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from .passenger_tools import router, answer, LANGS
+
 app=FastAPI(title="RailSaathi",version="1.0")
 app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:5173"],allow_methods=["*"],allow_headers=["*"])
+app.include_router(router)
 DATABASE=Path(os.getenv("RAILSAATHI_DB",str(Path(__file__).resolve().parent.parent/"railsaathi.db")))
 TRAIN={"number":"12920","name":"Sample Express","from":"Indore Junction","to":"New Delhi","platform":"3","delay_minutes":0,"coaches":["GEN","S1","S2","S3","B1","B2","A1","A2"],"source":"SIMULATED / NOT LIVE"}
 NODES={"gate":(8,55),"stairs":(29,20),"bridge":(55,20),"lift":(29,82),"concourse":(55,82),"A":(84,15),"B":(84,38),"C":(84,62),"D":(84,86)}
@@ -79,7 +82,7 @@ def route(coach:str="B2",accessible:bool=True):
 @app.post("/api/journeys")
 def create_journey(data:Journey):
  if data.coach.upper() not in TRAIN["coaches"]:raise HTTPException(400,"Unknown coach")
- if data.language not in ("en","hi"):raise HTTPException(400,"Unsupported language")
+ if data.language not in LANGS:raise HTTPException(400,"Unsupported language")
  jid=uuid.uuid4().hex[:10]
  with db() as c:c.execute("INSERT INTO journeys VALUES (?,?,?,?,?,?)",(jid,data.coach.upper(),data.seat,data.language,int(data.accessible),now()))
  return {"id":jid,**data.model_dump(),"coach":data.coach.upper()}
@@ -112,20 +115,7 @@ def update_incident(iid:str,data:IncidentStatus):
  return {"id":iid,"status":data.status}
 @app.post("/api/chat")
 def chat(data:Chat):
- msg=data.message.lower();r=route(data.coach,data.accessible)
- if any(x in msg for x in ["medical","emergency","sos","help","मदद","आपात"]):
-  en="For real help, alert railway staff or call railway helpline 139; for an emergency call 112. This demo does not contact them."
-  hi="असली सहायता के लिए रेलवे कर्मचारियों या 139 पर कॉल करें। आपातकाल में 112 पर कॉल करें। डेमो कोई कॉल नहीं करता।"
- elif any(x in msg for x in ["coach","board","कोच","डिब्बा"]):
-  en=f"Coach {data.coach} is shown near zone {r['zone']} on sample platform {TRAIN['platform']}. Verify at the station."
-  hi=f"डेमो में कोच {data.coach}, ज़ोन {r['zone']} और प्लेटफॉर्म {TRAIN['platform']} पर दिखाया गया है। स्टेशन पर पुष्टि करें।"
- elif any(x in msg for x in ["delay","late","fog","देरी","कोहरा","लेट"]):
-  en=f"The sample train has a simulated delay of {TRAIN['delay_minutes']} minutes."
-  hi=f"डेमो ट्रेन {TRAIN['delay_minutes']} मिनट लेट है।"
- else:
-  en=f"The sample train is on simulated platform {TRAIN['platform']}. Ask about your coach, delay or support."
-  hi=f"डेमो ट्रेन प्लेटफॉर्म {TRAIN['platform']} पर है। कोच, देरी या मदद के बारे में पूछें।"
- return {"reply":hi if data.language=="hi" else en,"mode":"rule_based","source":"demo"}
+ return answer(data.message,data.language,data.coach,TRAIN["platform"],TRAIN["delay_minutes"])
 @app.get("/api/announcements")
 def announcements():
  return [{"en":f"Attention passengers. Our sample train is expected at platform {TRAIN['platform']}.","hi":f"यात्री ध्यान दें। डेमो ट्रेन प्लेटफॉर्म {TRAIN['platform']} पर आएगी।"},{"en":f"Due to fog, the sample train is delayed {TRAIN['delay_minutes']} minutes.","hi":f"कोहरे के कारण डेमो ट्रेन {TRAIN['delay_minutes']} मिनट देरी से चल रही है।"},{"en":"Passengers who need step-free access can use the lift.","hi":"जिन यात्रियों को सीढ़ी रहित रास्ता चाहिए, वे लिफ्ट का उपयोग करें।"}]
